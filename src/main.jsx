@@ -65,19 +65,19 @@ function download(rows) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
-function chart(rows, i) {
+function chart(rows, i, time) {
   return rows
     .map(
       (row, k) =>
-        (!k || row.time - rows[k - 1].time > 0.4 ? "M" : "L") +
-        ((row.time - rows.at(-1).time + 20) * 40).toFixed(1) +
+        (!k || row.gap || row.time - rows[k - 1].time > 0.4 ? "M" : "L") +
+        ((row.time - time + 20) * 40).toFixed(1) +
         " " +
         (100 - row.values[i]),
     )
     .join(" ");
 }
-function Timeline({ rows, selected, onSelect }) {
-  const recent = rows.slice(-420).filter((r) => r.time > rows.at(-1).time - 20);
+function Timeline({ rows, selected, onSelect, time }) {
+  const recent = rows.slice(-420).filter((r) => r.time > time - 20);
   return (
     <section className="panel timeline">
       <div className="bar">
@@ -97,7 +97,7 @@ function Timeline({ rows, selected, onSelect }) {
           {labels.map((l, i) => (
             <path
               key={l}
-              d={chart(recent, i)}
+              d={chart(recent, i, time)}
               stroke={colors[i]}
               strokeWidth="2"
               vectorEffect="non-scaling-stroke"
@@ -127,7 +127,7 @@ function Timeline({ rows, selected, onSelect }) {
     </section>
   );
 }
-function Insights({ session, selected, onSelect, sample }) {
+function Insights({ session, selected, onSelect, sample, state }) {
   return (
     <section className="panel measures">
       <div className="bar">
@@ -172,9 +172,10 @@ function Insights({ session, selected, onSelect, sample }) {
           Adaptive baseline
         </span>
         <small>
-          {session.activeTime < 5
-            ? Math.floor(session.activeTime * 20) + "%"
-            : "ACTIVE"}
+          {state ||
+            (session.activeTime < 5
+              ? Math.floor(session.activeTime * 20) + "%"
+              : "ACTIVE")}
         </small>
       </div>
     </section>
@@ -202,8 +203,9 @@ function Method() {
         average adapts over about 25 seconds. An event appears when a signal
         rises above its baseline by more than 16 points and three times its
         average absolute deviation. It must fall below a lower threshold to
-        trigger again. These are exploratory settings, not validated clinical
-        cutoffs.
+        trigger again. Repeated rises of the same signal within 0.8 seconds are
+        grouped. The log shows the latest 12 events. These are exploratory
+        settings, not validated clinical cutoffs.
       </p>
       <h3>What stays private</h3>
       <p>
@@ -313,6 +315,7 @@ function App() {
   };
   function release() {
     run.generation++;
+    run.loading = false;
     run.stream?.getTracks().forEach((track) => track.stop());
     run.stream = null;
     const v = video.current;
@@ -348,6 +351,8 @@ function App() {
     release();
     run.mode = "Stopped";
     run.points = null;
+    if (document.fullscreenElement === stage.current)
+      void document.exitFullscreen().catch(() => {});
     setSource("Stopped");
     setStatus("Session ended");
     setPaused(true);
@@ -363,14 +368,22 @@ function App() {
       v.currentTime = 0;
     }
     if (!synthetic) {
+      const track = run.stream?.getVideoTracks()[0];
       if (paused) {
         try {
+          if (track) track.enabled = true;
           await v.play();
+          setStatus("Finding face…");
         } catch {
+          if (track) track.enabled = false;
           setError("Playback unavailable. Try a different video.");
           return;
         }
-      } else v.pause();
+      } else {
+        v.pause();
+        if (track) track.enabled = false;
+        session.current.add(run.t, null);
+      }
     }
     setPaused(!paused);
   }
@@ -486,12 +499,13 @@ function App() {
       }
       if (!synthetic && (v.readyState < 2 || run.lastVideo === v.currentTime))
         return;
-      if (now - last < 83) return;
-      last = now;
+      if (now - last < 1000 / 12) return;
+      // Retain the fractional frame budget on 60, 90 and 120 Hz displays.
+      last = now - Math.min((now - last) % (1000 / 12), 40);
       run.t =
         source === "Video"
           ? v.currentTime
-          : run.t + (before ? Math.min(0.25, (now - before) / 1000) : 0);
+          : run.t + (before ? (now - before) / 1000 : 0);
       before = now;
       let values;
       try {
@@ -513,7 +527,7 @@ function App() {
           );
         }
         const sample = session.current.add(run.t, values);
-        if (session.current.rows.length > 36000) {
+        if (session.current.rows.length >= 36000) {
           stop();
           notify("Sample limit reached. Export your session.");
           return;
@@ -562,6 +576,22 @@ function App() {
   }
   const stats = React.useMemo(() => transcript(text), [text]);
   const stopped = source === "Stopped";
+  const finished = status === "Video finished";
+  const frozen = paused && !stopped && !run.loading && !finished;
+  const baselineState =
+    stopped || finished
+      ? "ENDED"
+      : frozen
+        ? "PAUSED"
+        : !frame.sample
+          ? "WAITING"
+          : null;
+  const recent = current.rows.slice(-13);
+  const span = frame.time - recent[0]?.time;
+  const rate =
+    span > 0 && frame.sample && !paused
+      ? Math.round((recent.length - 1) / span)
+      : 0;
   return (
     <>
       {blocked && <DesktopNotice />}
@@ -673,7 +703,7 @@ function App() {
                 </div>
                 <div className="badge">
                   <i />
-                  {status}
+                  {frozen ? "Paused" : status}
                 </div>
                 <span className="stamp">{clock(frame.time)}</span>
                 {synthetic && <span className="synthetic">SIMULATED DATA</span>}
@@ -699,7 +729,9 @@ function App() {
                   <small>
                     {synthetic
                       ? "Synthetic preview"
-                      : current.rows.length + " samples"}
+                      : current.rows.length +
+                        " samples" +
+                        (rate ? " · " + rate + " Hz" : "")}
                   </small>
                 </div>
                 {!synthetic && !stopped && (
@@ -754,6 +786,7 @@ function App() {
             <Insights
               session={current}
               sample={frame.sample}
+              state={baselineState}
               selected={selected}
               onSelect={select}
             />
@@ -761,6 +794,7 @@ function App() {
               selected={selected}
               onSelect={select}
               rows={current.rows}
+              time={frame.time}
             />
             <section className="panel events">
               <div className="bar">
@@ -768,10 +802,10 @@ function App() {
                   <Clock3 />
                   Movement log
                 </h2>
-                <small>{current.events.length} EVENTS</small>
+                <small>{current.eventCount} EVENTS</small>
               </div>
               <div className="log">
-                {current.events.slice(0, 12).map((event, k) => (
+                {current.events.map((event, k) => (
                   <div key={k}>
                     <small>{clock(event.time)}</small>
                     <i style={{ background: colors[event.index] }} />

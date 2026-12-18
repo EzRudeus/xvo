@@ -61,3 +61,38 @@ test("transcript counts repeated terms without assigning meaning", () => {
     top: [["hello", 2]],
   });
 });
+
+test("rapid repeats are grouped but every measurement remains available", () => {
+  const s = new Session();
+  add(s, 0, 0, 60);
+  s.add(6.1, values(0.9));
+  add(s, 0, 62, 64);
+  s.add(6.5, values(1));
+  assert.equal(s.eventCount, 1);
+  assert.equal(s.rows.length, 66);
+  add(s, 0, 66, 70);
+  s.add(7.1, values(1));
+  assert.equal(s.eventCount, 2);
+});
+test("reacquiring a face breaks the timeline without creating a false event", () => {
+  const s = new Session();
+  add(s, 0, 0, 60);
+  s.add(6.1, null);
+  assert.equal(s.add(6.2, values(1)).gap, true);
+  s.add(6.3, values(1));
+  assert.equal(s.eventCount, 0);
+  add(s, 0, 64, 70);
+  s.add(7.1, values(1));
+  assert.equal(s.eventCount, 1);
+});
+test("event total continues when the display history fills", () => {
+  const s = new Session();
+  add(s, 0, 0, 60);
+  for (let n = 0; n < 20; n++) {
+    const start = 61 + n * 20;
+    s.add(start / 10, values(1));
+    add(s, 0, start + 1, start + 19);
+  }
+  assert.equal(s.events.length, 12);
+  assert.equal(s.eventCount, 20);
+});

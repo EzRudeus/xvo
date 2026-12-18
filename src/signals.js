@@ -45,6 +45,8 @@ export class Session {
   constructor() {
     this.rows = [];
     this.events = [];
+    this.eventCount = 0;
+    this.lastEvent = [];
     this.activeTime = 0;
     this.last = [];
     this.mean = [];
@@ -58,7 +60,7 @@ export class Session {
     this.prev = values ? t : null;
     if (!values) {
       this.last = [];
-      this.high = [];
+      // Keep the latch until an observed low value actually rearms it.
       return null;
     }
     if (values.some((v) => !Number.isFinite(v)))
@@ -76,12 +78,17 @@ export class Session {
       const alpha = 1 - Math.exp(-dt / (warm ? 1.5 : 25));
       if (!warm && diff > Math.max(0.16, spread * 3) && !this.high[i]) {
         this.high[i] = true;
-        this.events.unshift({
-          time: t,
-          index: i,
-          delta: Math.round(diff * 100),
-        });
-        this.events.length = Math.min(80, this.events.length);
+        // Count one rise per burst, even if tracking briefly drops out.
+        if (dt > 0 && t - (this.lastEvent[i] ?? -Infinity) >= 0.8) {
+          this.lastEvent[i] = t;
+          this.eventCount++;
+          this.events.unshift({
+            time: t,
+            index: i,
+            delta: Math.round(diff * 100),
+          });
+          this.events.length = Math.min(12, this.events.length);
+        }
       } else if (diff < Math.max(0.08, spread * 1.5)) this.high[i] = false;
       this.mean[i] = mean + alpha * diff;
       this.spread[i] = spread + alpha * (Math.abs(diff) - spread);
@@ -90,6 +97,7 @@ export class Session {
     this.last = row;
     const sample = {
       time: t,
+      gap: dt === 0,
       values: row.map((v) => Math.round(v * 100)),
       base: this.mean.map((v) => Math.round(v * 100)),
     };
