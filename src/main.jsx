@@ -1,0 +1,948 @@
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Video,
+  Upload,
+  Play,
+  Pause,
+  ScanFace,
+  Activity,
+  Bookmark,
+  Download,
+  ShieldCheck,
+  Trash2,
+  RotateCcw,
+  History,
+  BookOpen,
+  LayoutDashboard,
+  X,
+  Scan,
+  SlidersHorizontal,
+  FileText,
+  ArrowUpRight,
+  Square,
+  Maximize,
+  Clock3,
+} from "lucide-react";
+import "@fontsource/space-grotesk/latin-400.css";
+import "@fontsource/space-grotesk/latin-500.css";
+import "@fontsource/space-grotesk/latin-700.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "./style.css";
+import {
+  Session,
+  labels,
+  colors,
+  features,
+  demo,
+  transcript,
+  csv,
+} from "./signals.js";
+import { draw, getDetector, prepare } from "./mesh.js";
+
+const clock = (n) =>
+  [Math.floor(n / 60), Math.floor(n % 60)]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+const historyKey = "xvo.sessions.v1";
+const tabs = [
+  ["Studio", LayoutDashboard],
+  ["Sessions", History],
+  ["Method", BookOpen],
+];
+const read = () => {
+  try {
+    return JSON.parse(localStorage.getItem(historyKey) || "[]");
+  } catch {
+    return [];
+  }
+};
+function download(rows) {
+  const url = URL.createObjectURL(new Blob([csv(rows)], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "xvo-" + Date.now() + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+function chart(rows, i) {
+  return rows
+    .map(
+      (row, k) =>
+        (!k || row.time - rows[k - 1].time > 0.4 ? "M" : "L") +
+        ((row.time - rows.at(-1).time + 20) * 40).toFixed(1) +
+        " " +
+        (100 - row.values[i]),
+    )
+    .join(" ");
+}
+function Timeline({ rows, selected, onSelect }) {
+  const recent = rows.slice(-420).filter((r) => r.time > rows.at(-1).time - 20);
+  return (
+    <section className="panel timeline">
+      <div className="bar">
+        <h2>
+          <Activity />
+          Movement timeline
+        </h2>
+        <small>LAST 20 S</small>
+      </div>
+      <div className="plot">
+        <svg
+          viewBox="0 0 800 100"
+          preserveAspectRatio="none"
+          aria-label="Movement scores over the last 20 seconds"
+          role="img"
+        >
+          {labels.map((l, i) => (
+            <path
+              key={l}
+              d={chart(recent, i)}
+              stroke={colors[i]}
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+              fill="none"
+              opacity={i === selected ? 1 : 0.19}
+            />
+          ))}
+        </svg>
+      </div>
+      <div className="ticks">
+        {["−20s", "−15s", "−10s", "−5s", "Now"].map((v) => (
+          <span key={v}>{v}</span>
+        ))}
+      </div>
+      <div className="legend">
+        {labels.map((label, i) => (
+          <button
+            key={label}
+            aria-pressed={selected === i}
+            onClick={() => onSelect(i)}
+          >
+            <i style={{ background: colors[i] }} />
+            {label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+function Insights({ session, selected, onSelect, sample }) {
+  return (
+    <section className="panel measures">
+      <div className="bar">
+        <h2>
+          <SlidersHorizontal />
+          Movement signals
+        </h2>
+        <small>0 – 100</small>
+      </div>
+      <div className="signalList">
+        {labels.map((label, i) => {
+          const n = sample?.values[i];
+          return (
+            <button
+              className="signal"
+              aria-pressed={i === selected}
+              key={label}
+              onClick={() => onSelect(i)}
+              style={{ "--tone": colors[i] }}
+            >
+              <span>
+                <i />
+                {label}
+              </span>
+              <strong>{n ?? "—"}</strong>
+              <div className="track">
+                <div style={{ width: (n || 0) + "%" }} />
+                {sample && (
+                  <b
+                    title="Adaptive baseline"
+                    style={{ left: sample.base[i] + "%" }}
+                  />
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="base">
+        <span>
+          <ScanFace size={16} />
+          Adaptive baseline
+        </span>
+        <small>
+          {session.activeTime < 5
+            ? Math.floor(session.activeTime * 20) + "%"
+            : "ACTIVE"}
+        </small>
+      </div>
+    </section>
+  );
+}
+function Method() {
+  return (
+    <article className="panel docs">
+      <h2>Reading a session</h2>
+      <p>
+        Use your own footage or get permission from everyone involved. Frame one
+        face in even light. Camera access requires localhost or HTTPS. The demo
+        is a synthetic preview with illustrative scores.
+      </p>
+      <h3>What the numbers mean</h3>
+      <p>
+        MediaPipe estimates facial landmarks and movement coefficients. XVO
+        averages paired left and right coefficients, smooths them over 75 ms and
+        scales them to 0–100. A high value describes a stronger estimated
+        movement. It is not a probability of an emotion.
+      </p>
+      <p>
+        White ticks represent your current session’s baseline. The first five
+        tracked seconds establish a reference. After that, an exponential moving
+        average adapts over about 25 seconds. An event appears when a signal
+        rises above its baseline by more than 16 points and three times its
+        average absolute deviation. It must fall below a lower threshold to
+        trigger again. These are exploratory settings, not validated clinical
+        cutoffs.
+      </p>
+      <h3>What stays private</h3>
+      <p>
+        All frames are processed in this browser. XVO never records or sends
+        your camera feed, microphone audio or transcript. Saving keeps only a
+        summary, optional self-report and recent events on this browser. Clear
+        these on shared devices. CSV files contain timestamps and six scores.
+        Uploaded footage plays muted.
+      </p>
+      <h3>Limitations and sources</h3>
+      <p>
+        Lighting, face angle, glasses and occlusion can change measurements.
+        Missing or multiple faces suspend sampling. An expression alone cannot
+        establish honesty, emotion or intent. Use this for voluntary
+        observation, never to judge a person.
+      </p>
+      {[
+        [
+          "Google · MediaPipe Face Landmarker",
+          "https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker",
+        ],
+        [
+          "Barrett et al. · Emotional Expressions Reconsidered",
+          "https://doi.org/10.1177/1529100619832930",
+        ],
+        [
+          "Vrij et al. · Reading Lies",
+          "https://doi.org/10.1146/annurev-psych-010418-103135",
+        ],
+      ].map(([label, url]) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer">
+          {label}
+          <ArrowUpRight size={15} />
+        </a>
+      ))}
+    </article>
+  );
+}
+function exampleSession() {
+  const data = new Session();
+  for (let n = 0; n < 240; n++) {
+    const t = n / 12;
+    data.add(t, demo(t));
+  }
+  return data;
+}
+function DesktopNotice({ mobile = false }) {
+  return (
+    <main className="desktopNotice">
+      <img src="/xvo.svg" width="46" alt="XVO" />
+      <h1>
+        {mobile ? "XVO requires a computer" : "Widen your browser window"}
+      </h1>
+      <p>
+        {mobile
+          ? "Open XVO on a desktop or laptop to use the expression studio."
+          : "The desktop workspace needs at least 1,024 pixels of width. Maximize your browser or zoom out to continue."}
+      </p>
+    </main>
+  );
+}
+
+const narrow = window.matchMedia("(max-width: 1023px)");
+function App() {
+  const [blocked, setBlocked] = useState(narrow.matches);
+  useEffect(() => {
+    const changed = () => {
+      if (narrow.matches) {
+        modal.current?.close();
+        if (["Camera", "Video"].includes(runtime.current.mode)) stop();
+      }
+      setBlocked(narrow.matches);
+    };
+    narrow.addEventListener("change", changed);
+    return () => narrow.removeEventListener("change", changed);
+  }, []);
+  const [tab, setTab] = useState("Studio"),
+    [source, setSource] = useState("Demo"),
+    [paused, setPaused] = useState(
+      () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+    ),
+    [overlay, setOverlay] = useState(true);
+  const [pending, setPending] = useState(""),
+    [status, setStatus] = useState("Demo sequence"),
+    [error, setError] = useState(""),
+    [toast, setToast] = useState("");
+  const [initial] = useState(exampleSession);
+  const [frame, setFrame] = useState({ time: 20, sample: initial.rows.at(-1) }),
+    [selected, select] = useState(0),
+    [history, setHistory] = useState(read),
+    [mood, setMood] = useState(""),
+    [text, setText] = useState("");
+  const video = useRef(),
+    canvas = useRef(),
+    file = useRef(),
+    stage = useRef(),
+    session = useRef(initial),
+    runtime = useRef({ t: 20, mode: "Demo", generation: 0 }),
+    modal = useRef();
+  const run = runtime.current,
+    current = session.current,
+    synthetic = source === "Demo";
+  const notify = (msg) => {
+    setToast(msg);
+    clearTimeout(run.toast);
+    run.toast = setTimeout(() => setToast(""), 3500);
+  };
+  function release() {
+    run.generation++;
+    run.stream?.getTracks().forEach((track) => track.stop());
+    run.stream = null;
+    const v = video.current;
+    if (v) {
+      v.pause();
+      v.srcObject = null;
+      v.removeAttribute("src");
+      v.load();
+    }
+    if (run.url) URL.revokeObjectURL(run.url);
+    run.url = null;
+  }
+  function clearData() {
+    session.current = new Session();
+    run.t = 0;
+    run.points = null;
+    run.lastVideo = -1;
+    setFrame({ time: 0 });
+    setText("");
+    setMood("");
+  }
+  function reset() {
+    release();
+    clearData();
+    run.mode = "Demo";
+    setSource("Demo");
+    setStatus("Demo sequence");
+    setPending("");
+    setPaused(false);
+    setError("");
+  }
+  function stop() {
+    release();
+    run.mode = "Stopped";
+    run.points = null;
+    setSource("Stopped");
+    setStatus("Session ended");
+    setPaused(true);
+    canvas.current
+      .getContext("2d")
+      .clearRect(0, 0, canvas.current.width, canvas.current.height);
+  }
+  async function pause() {
+    const v = video.current;
+    if (paused && source === "Video" && v.ended) {
+      session.current = new Session();
+      run.lastVideo = -1;
+      v.currentTime = 0;
+    }
+    if (!synthetic) {
+      if (paused) {
+        try {
+          await v.play();
+        } catch {
+          setError("Playback unavailable. Try a different video.");
+          return;
+        }
+      } else v.pause();
+    }
+    setPaused(!paused);
+  }
+  function choose(kind) {
+    setError("");
+    setPending(kind);
+    modal.current.showModal();
+  }
+  async function start(kind, clip) {
+    if (narrow.matches || (!clip && kind === "Video")) return;
+    release();
+    clearData();
+    setError("");
+    setPending("");
+    setSource(kind);
+    run.mode = kind;
+    run.origin = kind;
+    setPaused(true);
+    setStatus("Loading tracker…");
+    run.loading = true;
+    const id = run.generation;
+    try {
+      const v = video.current;
+      if (kind === "Camera") {
+        if (!navigator.mediaDevices?.getUserMedia)
+          throw Error("Camera requires HTTPS or localhost.");
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 960 }, facingMode: "user" },
+          audio: false,
+        });
+        if (id !== run.generation) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        run.stream = stream;
+        v.srcObject = stream;
+        stream.getVideoTracks()[0].onended = () => {
+          if (id === run.generation) stop();
+        };
+      } else {
+        run.url = URL.createObjectURL(clip);
+        v.src = run.url;
+      }
+      const detector = await getDetector();
+      if (id !== run.generation) return;
+      run.detector = detector;
+      await v.play();
+      if (id !== run.generation) return;
+      run.loading = false;
+      setPaused(false);
+      setStatus("Finding face…");
+    } catch (e) {
+      if (id !== run.generation) return;
+      reset();
+      setError(
+        e.name === "NotAllowedError"
+          ? "Camera or playback permission was denied. Allow access or choose a video."
+          : e.name === "NotSupportedError"
+            ? "Unsupported video. Try an MP4 or WebM file."
+            : e.message || "Could not open source.",
+      );
+    }
+  }
+  function navigate(name) {
+    if (
+      tab === "Studio" &&
+      name !== "Studio" &&
+      !synthetic &&
+      source !== "Stopped"
+    )
+      stop();
+    setTab(name);
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    const hidden = () => {
+      if (document.hidden && runtime.current.mode === "Camera") stop();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", hidden);
+    return () => {
+      release();
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", hidden);
+    };
+  }, []);
+  useEffect(() => {
+    if (blocked || tab !== "Studio" || source === "Stopped") return;
+    let id,
+      last = 0,
+      before = 0;
+    const v = video.current;
+    const paint = () =>
+      draw(
+        canvas.current,
+        run.points,
+        synthetic ? null : v,
+        run.t,
+        demo(run.t),
+        overlay,
+      );
+    const resize = new ResizeObserver(paint);
+    resize.observe(canvas.current);
+    prepare()
+      .then(paint)
+      .catch(() => setError("Preview mesh unavailable."));
+    function tick(now) {
+      if (paused || run.mode !== source) return;
+      id = requestAnimationFrame(tick);
+      if (document.hidden) {
+        before = 0;
+        return;
+      }
+      if (!synthetic && (v.readyState < 2 || run.lastVideo === v.currentTime))
+        return;
+      if (now - last < 83) return;
+      last = now;
+      run.t =
+        source === "Video"
+          ? v.currentTime
+          : run.t + (before ? Math.min(0.25, (now - before) / 1000) : 0);
+      before = now;
+      let values;
+      try {
+        if (synthetic) values = demo(run.t);
+        else {
+          run.lastVideo = v.currentTime;
+          const result = run.detector.detectForVideo(v, now);
+          const count = result.faceLandmarks.length;
+          run.points = count === 1 ? result.faceLandmarks[0] : null;
+          values = run.points
+            ? features(result.faceBlendshapes[0].categories)
+            : null;
+          setStatus(
+            count === 1
+              ? "Tracking one face"
+              : count
+                ? "Multiple faces · paused"
+                : "No face detected",
+          );
+        }
+        const sample = session.current.add(run.t, values);
+        if (session.current.rows.length > 36000) {
+          stop();
+          notify("Sample limit reached. Export your session.");
+          return;
+        }
+        paint();
+        setFrame({ time: run.t, sample });
+      } catch {
+        stop();
+        setError(
+          "Tracking stopped. Check video compatibility or reload the page.",
+        );
+      }
+    }
+    id = requestAnimationFrame(tick);
+    return () => {
+      resize.disconnect();
+      cancelAnimationFrame(id);
+    };
+  }, [source, paused, overlay, tab, blocked]);
+  function storeHistory(items) {
+    try {
+      localStorage.setItem(historyKey, JSON.stringify(items));
+      setHistory(items);
+      return true;
+    } catch {
+      setError("Browser storage unavailable. Export a CSV instead.");
+      return false;
+    }
+  }
+  function save() {
+    const rows = current.rows;
+    if (!rows.length) return;
+    const summary = {
+      id: Date.now(),
+      type: synthetic ? "Demo" : source === "Stopped" ? run.origin : source,
+      time: frame.time,
+      mood,
+      count: rows.length,
+      events: current.events.slice(0, 10),
+      means: labels.map((_, i) =>
+        Math.round(rows.reduce((s, r) => s + r.values[i], 0) / rows.length),
+      ),
+    };
+    if (storeHistory([summary, ...history]))
+      notify("Summary saved on this device");
+  }
+  const stats = React.useMemo(() => transcript(text), [text]);
+  const stopped = source === "Stopped";
+  return (
+    <>
+      {blocked && <DesktopNotice />}
+      <header hidden={blocked}>
+        <div className="wrap header">
+          <a
+            href="#studio"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("Studio");
+            }}
+          >
+            <img src="/xvo.svg" width="34" alt="" />
+            XVO
+          </a>
+          <nav>
+            {tabs.map(([name, Icon]) => (
+              <button
+                aria-current={tab === name ? "page" : undefined}
+                key={name}
+                onClick={() => navigate(name)}
+              >
+                <Icon />
+                {name}
+              </button>
+            ))}
+          </nav>
+          <span className="privacy">
+            <ShieldCheck />
+            On-device
+          </span>
+        </div>
+      </header>
+      <main className="wrap" hidden={blocked}>
+        <div className="intro">
+          <div>
+            <h1>
+              {tab === "Studio"
+                ? "Expression studio"
+                : tab === "Sessions"
+                  ? "Saved sessions"
+                  : "How XVO works"}
+            </h1>
+            <p>
+              {tab === "Studio"
+                ? "Explore facial movements and changes over time."
+                : tab === "Sessions"
+                  ? "Summaries stored only in this browser."
+                  : "A guide to the signals, methods and limits."}
+            </p>
+          </div>
+          {tab === "Studio" && (
+            <div className="actions">
+              <button onClick={() => choose("Video")}>
+                <Upload />
+                Upload video
+              </button>
+              <button className="primary" onClick={() => choose("Camera")}>
+                <Video />
+                Start camera
+              </button>
+            </div>
+          )}
+        </div>
+        {error && (
+          <div role="alert">
+            {error}
+            <button aria-label="Dismiss" onClick={() => setError("")}>
+              <X />
+            </button>
+          </div>
+        )}
+        <div hidden={tab !== "Studio"}>
+          <div className="grid">
+            <section className="panel player">
+              <div className="stage" ref={stage}>
+                <video
+                  ref={video}
+                  playsInline
+                  muted
+                  hidden={synthetic || stopped}
+                  onEnded={() => {
+                    setPaused(true);
+                    setStatus("Video finished");
+                  }}
+                  onError={() => {
+                    if (
+                      run.mode === "Video" &&
+                      run.url &&
+                      video.current?.error
+                    ) {
+                      stop();
+                      setError(
+                        "Video could not be decoded. Try another MP4 or WebM file.",
+                      );
+                    }
+                  }}
+                />
+                <canvas
+                  ref={canvas}
+                  aria-label="Facial landmark visualization"
+                />
+                <div className="corners">
+                  <b />
+                  <b />
+                  <b />
+                  <b />
+                </div>
+                <div className="badge">
+                  <i />
+                  {status}
+                </div>
+                <span className="stamp">{clock(frame.time)}</span>
+                {synthetic && <span className="synthetic">SIMULATED DATA</span>}
+                {stopped && (
+                  <div className="ended">
+                    <ScanFace />
+                    <p>Session ended</p>
+                    <button onClick={reset}>Return to demo</button>
+                  </div>
+                )}
+              </div>
+              <div className="controls">
+                <button
+                  className="circle"
+                  disabled={stopped || (!synthetic && run.loading)}
+                  aria-label={paused ? "Play" : "Pause"}
+                  onClick={pause}
+                >
+                  {paused ? <Play /> : <Pause />}
+                </button>
+                <div className="source">
+                  <strong>{synthetic ? "Demo face" : source}</strong>
+                  <small>
+                    {synthetic
+                      ? "Synthetic preview"
+                      : current.rows.length + " samples"}
+                  </small>
+                </div>
+                {!synthetic && !stopped && (
+                  <button
+                    title="Stop and release source"
+                    aria-label="Stop"
+                    onClick={stop}
+                  >
+                    <Square />
+                  </button>
+                )}
+                <button
+                  title={
+                    synthetic
+                      ? "Restart demo"
+                      : "Reset baseline and measurements"
+                  }
+                  aria-label="Reset baseline"
+                  disabled={stopped}
+                  onClick={() => {
+                    session.current = new Session();
+                    if (synthetic) run.t = 0;
+                    setFrame({ time: run.t });
+                  }}
+                >
+                  <RotateCcw />
+                </button>
+                {!synthetic && !stopped && (
+                  <button
+                    aria-label="Toggle mesh"
+                    aria-pressed={overlay}
+                    onClick={() => setOverlay(!overlay)}
+                  >
+                    <Scan />
+                  </button>
+                )}
+                {document.fullscreenEnabled && (
+                  <button
+                    title="Fullscreen"
+                    aria-label="Fullscreen"
+                    onClick={() =>
+                      stage.current
+                        .requestFullscreen()
+                        .catch(() => notify("Fullscreen unavailable"))
+                    }
+                  >
+                    <Maximize />
+                  </button>
+                )}
+              </div>
+            </section>
+            <Insights
+              session={current}
+              sample={frame.sample}
+              selected={selected}
+              onSelect={select}
+            />
+            <Timeline
+              selected={selected}
+              onSelect={select}
+              rows={current.rows}
+            />
+            <section className="panel events">
+              <div className="bar">
+                <h2>
+                  <Clock3 />
+                  Movement log
+                </h2>
+                <small>{current.events.length} EVENTS</small>
+              </div>
+              <div className="log">
+                {current.events.slice(0, 12).map((event, k) => (
+                  <div key={k}>
+                    <small>{clock(event.time)}</small>
+                    <i style={{ background: colors[event.index] }} />
+                    {labels[event.index]}
+                    <em>+{event.delta}</em>
+                  </div>
+                ))}
+                {!current.events.length && (
+                  <p>
+                    {current.activeTime < 5
+                      ? "Learning the baseline from five seconds of movement."
+                      : "No large increases detected yet."}
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
+          <section className="panel notes">
+            <h2>
+              <FileText />
+              Session notes
+            </h2>
+            <p>
+              Add your own description of how you felt. XVO measures movement
+              and does not determine feelings, honesty or thoughts.
+            </p>
+            <div className="fields">
+              <label>
+                Self-report (optional)
+                <input
+                  value={mood}
+                  onChange={(e) => setMood(e.target.value)}
+                  maxLength="100"
+                  placeholder="How did you feel?"
+                />
+              </label>
+              <label>
+                Transcript (optional, never saved)
+                <textarea
+                  rows="2"
+                  value={text}
+                  maxLength="12000"
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Paste spoken words for a word count and repeated terms…"
+                />
+              </label>
+            </div>
+            {text && (
+              <p>
+                {stats.words} words · {stats.unique} unique · Repeated terms (4+
+                characters){" "}
+                {stats.top.map(([w, n]) => w + " ×" + n).join(", ") || "—"}
+              </p>
+            )}
+            <div className="actions">
+              <button
+                disabled={!current.rows.length}
+                onClick={() => download(current.rows)}
+              >
+                <Download />
+                Export CSV
+              </button>
+              <button disabled={!current.rows.length} onClick={save}>
+                <Bookmark />
+                Save summary
+              </button>
+            </div>
+          </section>
+        </div>
+        {tab === "Method" && <Method />}
+        {tab === "Sessions" && (
+          <div className="history">
+            {!history.length && (
+              <section className="panel empty">
+                <History />
+                <h2>No saved sessions</h2>
+                <p>Choose Save summary in Studio to keep your results here.</p>
+                <button onClick={() => navigate("Studio")}>Open studio</button>
+              </section>
+            )}
+            {history.map((item) => (
+              <section className="panel inside" key={item.id}>
+                <div className="bar">
+                  <h2>
+                    {item.type} · {clock(item.time)}
+                  </h2>
+                  <button
+                    aria-label="Delete summary"
+                    onClick={() => {
+                      if (confirm("Delete this saved summary?"))
+                        storeHistory(history.filter((x) => x.id !== item.id));
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+                <p>
+                  {new Date(item.id).toLocaleString()} · {item.count} samples
+                </p>
+                {item.mood && <p>Self-report · {item.mood}</p>}
+                <details>
+                  <summary>Average scores and events</summary>
+                  {item.means.map((n, i) => (
+                    <p key={i}>
+                      {labels[i]} · {n}
+                    </p>
+                  ))}
+                  {item.events.map((ev, k) => (
+                    <p key={k}>
+                      {clock(ev.time)} · {labels[ev.index]} +{ev.delta}
+                    </p>
+                  ))}
+                </details>
+              </section>
+            ))}
+          </div>
+        )}
+        <footer>
+          <span>XVO / MOVEMENT ANALYSIS</span>
+          <button onClick={() => navigate("Method")}>
+            Privacy &amp; methodology <ArrowUpRight />
+          </button>
+        </footer>
+      </main>
+      <input
+        ref={file}
+        type="file"
+        accept="video/*"
+        hidden
+        onChange={(e) => {
+          const clip = e.target.files[0];
+          e.target.value = "";
+          if (clip) start("Video", clip);
+        }}
+      />
+      <dialog ref={modal}>
+        <h2>
+          <ShieldCheck />
+          Before you start
+        </h2>
+        <p>
+          Use your own footage or get permission from everyone involved. Keep
+          one face in view. Frames stay on this device. Starting a new source
+          replaces unsaved measurements.
+        </p>
+        <div className="actions">
+          <button onClick={() => modal.current.close()}>Cancel</button>
+          <button
+            className="primary"
+            onClick={() => {
+              modal.current.close();
+              if (pending === "Camera") start("Camera");
+              else file.current.click();
+            }}
+          >
+            {pending === "Camera" ? "Allow camera" : "Choose file"}
+          </button>
+        </div>
+      </dialog>
+      {toast && (
+        <div role="status" className="toast">
+          {toast}
+        </div>
+      )}
+    </>
+  );
+}
+const mobile =
+  navigator.userAgentData?.mobile ||
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+createRoot(document.getElementById("root")).render(
+  mobile ? <DesktopNotice mobile /> : <App />,
+);

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/wasm/
+public/face.task
+public/mesh.obj
+.env*
+*.csv
+*.class
+.vercel/

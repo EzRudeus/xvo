@@ -1,1 +1,28 @@
-# xvo
+# XVO
+
+A desktop browser studio for exploring facial movement over time. Use a camera, a local video or the simulated demo. Click a signal to highlight its timeline. Save a summary on your device or export measurements as CSV.
+
+## Run
+
+Use a desktop or laptop with at least 1,024 CSS pixels of browser width, Node.js 22.12+ and npm. Narrowing the window stops camera and video tracking. The mobile and tablet notice uses browser device hints, which are not tamper-proof.
+
+```sh
+npm ci
+npm run dev
+```
+
+For a production build, run `npm run build` and `npm start`. Open http://127.0.0.1:4180. You can also serve the generated dist directory on an HTTPS host. Camera access requires a secure context. Run `npm test` for the signal tests.
+
+The first build downloads the [MediaPipe Face Landmarker model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) and [canonical mesh](https://github.com/google-ai-edge/mediapipe/blob/4898baa0c4458a1badb35cf005f44a12cc7ce1c0/mediapipe/modules/face_geometry/data/canonical_face_model.obj). The setup script checks both against pinned SHA-256 digests. MediaPipe's [license](public/mediapipe-license.txt) is distributed with the app. Visuals and fonts load locally.
+
+## Offline report
+
+With JDK 17 or newer installed, run `java Report.java session.csv` on a downloaded CSV. The report lists the mean, maximum and first peak timestamp per signal. Means weight each tracked sample equally. Missing frames are excluded. Java is optional for the browser interface.
+
+## Data and limits
+
+Use footage with permission. The site requests video only and plays uploads muted. The Node server serves static files and accepts no uploads. Frames, landmarks and text stay in the browser. Leaving Studio stops a camera or video session. Saved summaries include the source type, timestamp, sample count, average scores, recent events and optional self-report. Anyone using the same browser profile can read them. CSV files are separate from saved summaries.
+
+The demo starts with 20 seconds of synthetic data. Real sessions begin empty. [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) supplies movement coefficients. XVO combines paired signals, smooths them and adapts a session-only baseline. No identity matching or persistent training occurs. Five seconds of tracked movement initialize the baseline. Spikes above both 16 points and three moving absolute deviations trigger a log entry. Up to 36,000 tracked samples are retained per session. The app samples during playback, so very brief movements may be missed. The transcript panel counts words in manually supplied text. Its simple tokenizer works best with space-separated words.
+
+Scores measure estimated movement, not emotion, intent, honesty or clinical status. The thresholds are exploratory. Do not use them to evaluate people. See [Barrett et al. on interpreting facial movement](https://doi.org/10.1177/1529100619832930) and [Vrij et al. on deception research](https://doi.org/10.1146/annurev-psych-010418-103135).
