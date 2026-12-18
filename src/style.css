@@ -609,3 +609,64 @@ dialog .actions {
 .scanReadout strong {
   color: #ffd289;
 }
+
+.missing {
+  color: var(--lime);
+  margin-bottom: 16px;
+}
+.pair {
+  max-height: 90dvh;
+  overflow: auto;
+}
+.pair img,
+.pair small,
+.pair strong,
+.phoneView strong {
+  display: block;
+  margin: 14px auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pair img {
+  width: 204px;
+  image-rendering: pixelated;
+  border-radius: 8px;
+}
+.pair summary,
+.pair small {
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.pair strong,
+.phoneView strong {
+  color: var(--lime);
+  font: 32px var(--mono);
+  letter-spacing: 0.16em;
+}
+.phoneView {
+  margin: auto;
+  max-width: 520px;
+  padding: 8vh 22px;
+  display: grid;
+  gap: 22px;
+}
+.phoneView h2 svg,
+.pair h2 svg {
+  color: var(--lime);
+}
+.phoneView video {
+  position: static;
+  height: 50dvh;
+  object-fit: contain;
+  border-radius: 16px;
+}
+.phoneView .actions {
+  display: grid;
+  gap: 12px;
+}
+.phoneView button {
+  justify-content: center;
+}
+.phoneView p {
+  color: #cbd4cc;
+}

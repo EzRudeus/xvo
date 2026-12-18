@@ -7,3 +7,8 @@ public/mesh.obj
 *.csv
 *.class
 .vercel/
+
+public/*.task
+*.pem
+*.key
+*.pfx

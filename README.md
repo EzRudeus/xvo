@@ -15,6 +15,25 @@ For a production build, run `npm run build` and `npm start`. Open http://127.0.0
 
 The first build downloads the [MediaPipe Face Landmarker model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) and [canonical mesh](https://github.com/google-ai-edge/mediapipe/blob/4898baa0c4458a1badb35cf005f44a12cc7ce1c0/mediapipe/modules/face_geometry/data/canonical_face_model.obj). The setup script also downloads Pose Landmarker Lite and Gesture Recognizer and checks all assets against pinned SHA-256 digests. MediaPipe's [license](public/mediapipe-license.txt) is distributed with the app. Visuals and fonts load locally.
 
+## Phone camera
+
+Run **npm run build** then **npm start** on the computer. The phone bridge needs the Node server. Static hosting and the Vite development server only support the regular desktop features.
+
+1. Connect both devices to the same private Wi-Fi. Open http://127.0.0.1:4180 on the computer and select **Phone camera**.
+2. Scan the QR code using the phone camera within two minutes. Keep the link private. The phone needs to trust the HTTPS certificate for the computer's LAN address.
+3. Match the six digits on both screens and approve on the desktop. Choose front or rear on the phone, tap **Share camera** and grant camera permission.
+4. Keep both pages visible. Stop on either screen to disconnect. A new connection requires a fresh QR code.
+
+The desktop app listens on loopback. Pairing temporarily opens HTTPS on a private IPv4 interface, normally Wi-Fi port 4443. Set XVO_IP or XVO_PORT before starting Node to override it. Guest networks, client isolation, VPNs or a firewall may prevent direct connections. Video uses WebRTC with no external signaling, STUN or TURN servers. Only camera video goes to the paired desktop. No GPS or microphone permission is requested.
+
+By default XVO generates a temporary self-signed certificate. Some phones will reject it. For trusted HTTPS, supply a PEM certificate with the computer's LAN IP in the subject alternative names and a matching private key, signed by an issuer already trusted by the phone. Keep both files outside the project. Example for PowerShell:
+
+    $env:XVO_CERT = 'C:\certs\xvo-chain.pem'
+    $env:XVO_KEY = 'C:\certs\xvo-key.pem'
+    npm start
+
+Do not disable browser certificate checks. If the address changes, update the certificate.
+
 ## Offline report
 
 With JDK 17 or newer installed, run `java Report.java session.csv` on a downloaded CSV. The report lists the mean, maximum and first peak timestamp per signal. Means weight each tracked sample equally. Missing frames are excluded. Java is optional for the browser interface.

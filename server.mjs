@@ -1,3 +1,4 @@
+import { attachPairing } from "./pairing.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
@@ -14,7 +15,7 @@ const mime = {
   ".obj": "text/plain",
   ".txt": "text/plain",
 };
-createServer(async (req, res) => {
+async function serve(req, res) {
   if (!["GET", "HEAD"].includes(req.method)) {
     res.writeHead(405);
     res.end();
@@ -41,6 +42,9 @@ createServer(async (req, res) => {
     res.writeHead(404);
     res.end("Not found");
   }
-}).listen(port, "127.0.0.1", () =>
+}
+const server = createServer(serve);
+attachPairing(server, serve, port);
+server.listen(port, "127.0.0.1", () =>
   console.log("XVO at http://127.0.0.1:" + port),
 );

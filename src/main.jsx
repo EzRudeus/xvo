@@ -1,3 +1,5 @@
+import { Pair, Phone } from "./phone.jsx";
+import { Smartphone } from "lucide-react";
 import { drawBody, lipShape, stableParts } from "./body.js";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -280,12 +282,30 @@ function DesktopNotice({ mobile = false }) {
 
 const narrow = window.matchMedia("(max-width: 1023px)");
 function App() {
+  const [pair, setPair] = useState(false),
+    [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const devices = navigator.mediaDevices;
+    const check = async () => {
+      try {
+        setMissing(
+          !(await devices?.enumerateDevices())?.some(
+            (d) => d.kind === "videoinput",
+          ),
+        );
+      } catch {}
+    };
+    check();
+    devices?.addEventListener("devicechange", check);
+    return () => devices?.removeEventListener("devicechange", check);
+  }, []);
   const [blocked, setBlocked] = useState(narrow.matches);
   useEffect(() => {
     const changed = () => {
       if (narrow.matches) {
         modal.current?.close();
-        if (["Camera", "Video"].includes(runtime.current.mode)) stop();
+        setPair(false);
+        if (["Camera", "Video", "Phone"].includes(runtime.current.mode)) stop();
       }
       setBlocked(narrow.matches);
     };
@@ -325,6 +345,8 @@ function App() {
   };
   function release() {
     run.body = null;
+    run.phone?.close();
+    run.phone = null;
     run.generation++;
     run.loading = false;
     run.stream?.getTracks().forEach((track) => track.stop());
@@ -382,16 +404,19 @@ function App() {
       const track = run.stream?.getVideoTracks()[0];
       if (paused) {
         try {
+          run.phone?.pause(false);
           if (track) track.enabled = true;
           await v.play();
           setStatus("Finding face…");
         } catch {
+          run.phone?.pause(true);
           if (track) track.enabled = false;
           setError("Playback unavailable. Try a different video.");
           return;
         }
       } else {
         v.pause();
+        run.phone?.pause(true);
         if (track) track.enabled = false;
         session.current.add(run.t, null);
       }
@@ -403,7 +428,7 @@ function App() {
     setPending(kind);
     modal.current.showModal();
   }
-  async function start(kind, clip) {
+  async function start(kind, clip, connection) {
     if (narrow.matches || (!clip && kind === "Video")) return;
     release();
     clearData();
@@ -418,7 +443,17 @@ function App() {
     const id = run.generation;
     try {
       const v = video.current;
-      if (kind === "Camera") {
+      if (kind === "Phone") {
+        run.phone = connection;
+        connection.lost = (msg) => {
+          if (id === run.generation) {
+            stop();
+            notify(msg);
+          }
+        };
+        run.stream = clip;
+        v.srcObject = clip;
+      } else if (kind === "Camera") {
         if (!navigator.mediaDevices?.getUserMedia)
           throw Error("Camera requires HTTPS or localhost.");
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -450,11 +485,13 @@ function App() {
       if (id !== run.generation) return;
       reset();
       setError(
-        e.name === "NotAllowedError"
-          ? "Camera or playback permission was denied. Allow access or choose a video."
-          : e.name === "NotSupportedError"
-            ? "Unsupported video. Try an MP4 or WebM file."
-            : e.message || "Could not open source.",
+        e.name === "NotFoundError"
+          ? "No webcam found. Choose Phone camera to connect over Wi-Fi."
+          : e.name === "NotAllowedError"
+            ? "Camera or playback permission was denied. Allow access or choose Phone camera."
+            : e.name === "NotSupportedError"
+              ? "Unsupported video. Try an MP4 or WebM file."
+              : e.message || "Could not open source.",
       );
     }
   }
@@ -471,7 +508,9 @@ function App() {
   }
   useEffect(() => {
     const hidden = () => {
-      if (document.hidden && runtime.current.mode === "Camera") stop();
+      if (document.hidden) setPair(false);
+      if (document.hidden && ["Camera", "Phone"].includes(runtime.current.mode))
+        stop();
     };
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", hidden);
@@ -629,6 +668,15 @@ function App() {
       : 0;
   return (
     <>
+      {pair && (
+        <Pair
+          cancel={() => setPair(false)}
+          accept={(stream, c) => {
+            setPair(false);
+            start("Phone", stream, c);
+          }}
+        />
+      )}
       {blocked && <DesktopNotice />}
       <header hidden={blocked}>
         <div className="wrap header">
@@ -681,17 +729,33 @@ function App() {
           </div>
           {tab === "Studio" && (
             <div className="actions">
+              <button
+                className={missing ? "primary" : ""}
+                onClick={() => setPair(true)}
+              >
+                <Smartphone />
+                Phone camera
+              </button>
               <button onClick={() => choose("Video")}>
                 <Upload />
                 Upload video
               </button>
-              <button className="primary" onClick={() => choose("Camera")}>
+              <button
+                className={missing ? "" : "primary"}
+                onClick={() => choose("Camera")}
+              >
                 <Video />
                 Start camera
               </button>
             </div>
           )}
         </div>
+        {tab === "Studio" && missing && source !== "Phone" && (
+          <p className="missing">
+            No webcam detected. Choose Phone camera and scan the code on the
+            same Wi-Fi.
+          </p>
+        )}
         {error && (
           <div role="alert">
             {error}
@@ -1034,5 +1098,11 @@ const mobile =
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 createRoot(document.getElementById("root")).render(
-  mobile ? <DesktopNotice mobile /> : <App />,
+  location.pathname === "/phone" ? (
+    <Phone />
+  ) : mobile ? (
+    <DesktopNotice mobile />
+  ) : (
+    <App />
+  ),
 );
