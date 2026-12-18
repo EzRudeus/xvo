@@ -46,6 +46,8 @@ The demo starts with 20 seconds of synthetic data. Real sessions begin empty. [M
 
 Scores measure estimated movement, not emotion, intent, honesty or clinical status. The thresholds are exploratory. Do not use them to evaluate people. See [Barrett et al. on interpreting facial movement](https://doi.org/10.1177/1529100619832930) and [Vrij et al. on deception research](https://doi.org/10.1146/annurev-psych-010418-103135).
 
+Desktop and paired phone cameras request the largest native video mode the browser exposes, without requiring a particular resolution. The resulting resolution depends on the device, driver, browser, and (for a paired phone) WebRTC connection. A camera's still-photo megapixel rating does not determine its streaming resolution.
+
 ## Live tracking
 
 Frame one person at a time. Move back for a full-body view or closer for lip detail. Blue lines mark estimated pose, amber lines mark hands. The app checks pose and up to two hands at most once every 140 ms. It hides uncertain or offscreen joints and requires two torso points plus a limb to show a pose. A cropped torso can disappear. Hand gestures below 0.65 stay unclassified. This threshold is not an accuracy estimate.

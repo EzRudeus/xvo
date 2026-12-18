@@ -1,3 +1,4 @@
+import { openCamera } from "./camera.js";
 import { Pair, Phone } from "./phone.jsx";
 import { Smartphone } from "lucide-react";
 import { drawBody, lipShape, stableParts } from "./body.js";
@@ -456,10 +457,7 @@ function App() {
       } else if (kind === "Camera") {
         if (!navigator.mediaDevices?.getUserMedia)
           throw Error("Camera requires HTTPS or localhost.");
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 960 }, facingMode: "user" },
-          audio: false,
-        });
+        const stream = await openCamera(navigator.mediaDevices, "user");
         if (id !== run.generation) {
           stream.getTracks().forEach((t) => t.stop());
           return;

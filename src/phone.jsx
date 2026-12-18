@@ -1,3 +1,4 @@
+import { openCamera } from "./camera.js";
 import React, { useEffect, useRef, useState } from "react";
 import qr from "qrcode-generator";
 import { Smartphone } from "lucide-react";
@@ -94,13 +95,9 @@ function link(sender, update, receive, fail) {
     async share(facingMode) {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw Error();
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 960 },
-            frameRate: { ideal: 24, max: 30 },
-          },
-          audio: false,
+        const stream = await openCamera(navigator.mediaDevices, facingMode, {
+          ideal: 24,
+          max: 30,
         });
         if (closed) {
           stream.getTracks().forEach((t) => t.stop());
@@ -109,6 +106,7 @@ function link(sender, update, receive, fail) {
         local = stream;
         receive(stream);
         const track = stream.getVideoTracks()[0];
+        if ("contentHint" in track) track.contentHint = "detail";
         track.onended = () => end("Camera stopped.");
         peer.addTrack(track, stream);
         await peer.setLocalDescription(await peer.createOffer());
