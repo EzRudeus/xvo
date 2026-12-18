@@ -581,3 +581,31 @@ dialog .actions {
     transition: none !important;
   }
 }
+
+.scanReadout {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: grid;
+  gap: 5px;
+  padding: 10px 13px;
+  background: #0a110fe6;
+  border: 1px solid #ffffff24;
+  border-radius: 9px;
+  font: 11px var(--mono);
+  color: #eef4eb;
+  pointer-events: none;
+}
+.scanReadout b {
+  display: inline-block;
+  width: 74px;
+  font-weight: 500;
+  color: #bcff99;
+}
+.scanReadout div:first-child b {
+  color: #81dcff;
+}
+.scanReadout div:nth-child(2) b,
+.scanReadout strong {
+  color: #ffd289;
+}

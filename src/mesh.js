@@ -1,3 +1,4 @@
+import { createBody } from "./body.js";
 let geometry;
 export async function prepare() {
   if (geometry) return;
@@ -94,11 +95,20 @@ export async function getDetector() {
   const { FilesetResolver, FaceLandmarker } =
     await import("@mediapipe/tasks-vision");
   const files = await FilesetResolver.forVisionTasks("/wasm");
-  model = await FaceLandmarker.createFromOptions(files, {
+  const face = await FaceLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: "/face.task", delegate: "CPU" },
     runningMode: "VIDEO",
     numFaces: 2,
     outputFaceBlendshapes: true,
   });
+  try {
+    model = {
+      detectForVideo: (v, t) => face.detectForVideo(v, t),
+      scan: await createBody(files),
+    };
+  } catch (e) {
+    face.close();
+    throw e;
+  }
   return model;
 }

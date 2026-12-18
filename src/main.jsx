@@ -1,3 +1,4 @@
+import { drawBody, lipShape, stableParts } from "./body.js";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -190,6 +191,15 @@ function Method() {
         face in even light. Camera access requires localhost or HTTPS. The demo
         is a synthetic preview with illustrative scores.
       </p>
+      <h3>Body, hands and lips</h3>
+      <p>
+        Step back for legs and feet, or move closer for lip detail. Blue lines
+        show estimated pose and amber lines show hands. Hold a fist, open palm,
+        pointing finger, thumbs up or down, victory or I love you sign.
+        Uncertain signs stay unclassified. Overlap is a screen-space estimate
+        and cannot confirm touch. Lip opening measures shape only. These live
+        indicators are excluded from facial history and CSV.
+      </p>
       <h3>What the numbers mean</h3>
       <p>
         MediaPipe estimates facial landmarks and movement coefficients. XVO
@@ -218,8 +228,8 @@ function Method() {
       <h3>Limitations and sources</h3>
       <p>
         Lighting, face angle, glasses and occlusion can change measurements.
-        Missing or multiple faces suspend sampling. An expression alone cannot
-        establish honesty, emotion or intent. Use this for voluntary
+        Missing or multiple faces suspend facial sampling. An expression alone
+        cannot establish honesty, emotion or intent. Use this for voluntary
         observation, never to judge a person.
       </p>
       {[
@@ -314,6 +324,7 @@ function App() {
     run.toast = setTimeout(() => setToast(""), 3500);
   };
   function release() {
+    run.body = null;
     run.generation++;
     run.loading = false;
     run.stream?.getTracks().forEach((track) => track.stop());
@@ -476,7 +487,7 @@ function App() {
       last = 0,
       before = 0;
     const v = video.current;
-    const paint = () =>
+    const paint = () => {
       draw(
         canvas.current,
         run.points,
@@ -485,6 +496,8 @@ function App() {
         demo(run.t),
         overlay,
       );
+      if (!synthetic && overlay) drawBody(canvas.current, v, run.body);
+    };
     const resize = new ResizeObserver(paint);
     resize.observe(canvas.current);
     prepare()
@@ -515,6 +528,20 @@ function App() {
           const result = run.detector.detectForVideo(v, now);
           const count = result.faceLandmarks.length;
           run.points = count === 1 ? result.faceLandmarks[0] : null;
+          if (count > 1) run.body = null;
+          else if (!run.body || now - run.body.time >= 140) {
+            const prior = run.body;
+            run.body = { ...run.detector.scan(v, now, run.points), time: now };
+            run.body.confirmed = stableParts(
+              prior && now - prior.time < 600 ? prior.parts : [],
+              run.body.parts,
+            );
+          }
+          run.rounded = result.faceBlendshapes[0]?.categories.some(
+            (c) =>
+              ["mouthPucker", "mouthFunnel"].includes(c.categoryName) &&
+              c.score > 0.6,
+          );
           values = run.points
             ? features(result.faceBlendshapes[0].categories)
             : null;
@@ -533,7 +560,15 @@ function App() {
           return;
         }
         paint();
-        setFrame({ time: run.t, sample });
+        setFrame({
+          time: run.t,
+          sample,
+          body: run.body,
+          lips: run.points
+            ? lipShape(run.points, v.videoWidth / v.videoHeight) +
+              (run.rounded ? " · Rounded" : "")
+            : "Unavailable",
+        });
       } catch {
         stop();
         setError(
@@ -638,7 +673,7 @@ function App() {
             </h1>
             <p>
               {tab === "Studio"
-                ? "Explore facial movements and changes over time."
+                ? "Track face, body and hand movements over time."
                 : tab === "Sessions"
                   ? "Summaries stored only in this browser."
                   : "A guide to the signals, methods and limits."}
@@ -693,8 +728,28 @@ function App() {
                 />
                 <canvas
                   ref={canvas}
-                  aria-label="Facial landmark visualization"
+                  aria-label="Face, hand and pose landmarks"
                 />
+                {!synthetic && !stopped && frame.body && (
+                  <div className="scanReadout">
+                    <div>
+                      <b>BODY</b>
+                      {frame.body.confirmed.join(" · ") ||
+                        (frame.body.parts.length ? "Checking…" : "No pose")}
+                    </div>
+                    <div>
+                      <b>HANDS {frame.body.labels.length}</b>
+                      {frame.body.labels.join(" / ") || "None detected"}
+                    </div>
+                    <div>
+                      <b>LIPS</b>
+                      {frame.lips}
+                    </div>
+                    {frame.body.overlap && (
+                      <strong>Hand overlaps face · 2D</strong>
+                    )}
+                  </div>
+                )}
                 <div className="corners">
                   <b />
                   <b />
@@ -948,8 +1003,9 @@ function App() {
         </h2>
         <p>
           Use your own footage or get permission from everyone involved. Keep
-          one face in view. Frames stay on this device. Starting a new source
-          replaces unsaved measurements.
+          one person in view. XVO processes face, pose and hands locally. Frames
+          stay on this device. Starting a new source replaces unsaved
+          measurements.
         </p>
         <div className="actions">
           <button onClick={() => modal.current.close()}>Cancel</button>
