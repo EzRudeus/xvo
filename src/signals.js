@@ -1,3 +1,4 @@
+import { coverage } from "./coverage.js";
 export const labels = [
   "Lip corner lift",
   "Brow raise",
@@ -42,6 +43,7 @@ export function demo(t) {
   ].map(clamp);
 }
 export class Session {
+  map = coverage();
   constructor() {
     this.rows = [];
     this.events = [];

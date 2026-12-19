@@ -37,3 +37,20 @@ for (const [name, url, sha] of assets) {
 await cp("node_modules/@mediapipe/tasks-vision/wasm", "public/wasm", {
   recursive: true,
 });
+
+await mkdir("public/ocr", { recursive: true });
+for (const f of [
+  "tesseract-core-lstm.wasm.js",
+  "tesseract-core-simd-lstm.wasm.js",
+  "tesseract-core-relaxedsimd-lstm.wasm.js",
+]) {
+  await cp("node_modules/tesseract.js-core/" + f, "public/ocr/" + f);
+}
+await cp(
+  "node_modules/tesseract.js/dist/worker.min.js",
+  "public/ocr/worker.min.js",
+);
+await cp(
+  "node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz",
+  "public/ocr/eng.traineddata.gz",
+);

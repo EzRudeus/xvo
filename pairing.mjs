@@ -1,3 +1,4 @@
+import { createServer as httpServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { createServer } from "node:https";
 import { networkInterfaces } from "node:os";
@@ -58,7 +59,7 @@ export function attachPairing(server, serve, port) {
   server.on("upgrade", (req, socket, head) => {
     if (
       active ||
-      req.url !== "/pair" ||
+      !["/pair", "/pair-usb"].includes(req.url) ||
       !["127.0.0.1", "localhost"].some(
         (host) =>
           req.headers.origin === "http://" + host + ":" + port &&
@@ -75,7 +76,7 @@ export function attachPairing(server, serve, port) {
         token = randomBytes(24).toString("base64url");
       const timer = setTimeout(
         () => end("Pairing expired. Start again."),
-        120000,
+        300000,
       );
       function end(message) {
         if (ended) return;
@@ -104,15 +105,18 @@ export function attachPairing(server, serve, port) {
       desk.on("close", () => end("Desktop disconnected"));
       desk.on("error", () => end("Desktop disconnected"));
       try {
-        const ip = process.env.XVO_IP || addresses()[0]?.ip;
-        if (!addresses().some((a) => a.ip === ip))
+        const usb = req.url === "/pair-usb";
+        const ip = usb ? "127.0.0.1" : process.env.XVO_IP || addresses()[0]?.ip;
+        if (!usb && !addresses().some((a) => a.ip === ip))
           return end("Connect the computer to a private Wi-Fi network.");
-        const keys = tls(ip),
+        const keys = usb ? {} : tls(ip),
           lanPort = Number(process.env.XVO_PORT || 4443);
-        const origin = "https://" + ip + ":" + lanPort;
-        lan = createServer(keys, (req, res) => {
+        const origin = usb
+          ? "http://localhost:" + lanPort
+          : "https://" + ip + ":" + lanPort;
+        lan = (usb ? httpServer : createServer)(keys, (req, res) => {
           if (
-            req.headers.host !== origin.slice(8) ||
+            req.headers.host !== new URL(origin).host ||
             !(
               req.url === "/phone" ||
               req.url === "/xvo.svg" ||
@@ -148,6 +152,8 @@ export function attachPairing(server, serve, port) {
           });
         });
         desk.on("message", (msg) => {
+          if (!paired && msg.toString() === "switch")
+            return end("Switching mode");
           if (!phone) return;
           if (!paired) {
             if (msg.toString() !== "approve") return;
@@ -161,8 +167,11 @@ export function attachPairing(server, serve, port) {
         lan.listen(lanPort, ip, () =>
           send(desk, {
             url: origin + "/phone#" + token,
-            fingerprint: new X509Certificate(keys.cert).fingerprint256,
-            temporary: !process.env.XVO_CERT,
+            usb,
+            fingerprint: usb
+              ? null
+              : new X509Certificate(keys.cert).fingerprint256,
+            temporary: !usb && !process.env.XVO_CERT,
           }),
         );
       } catch {

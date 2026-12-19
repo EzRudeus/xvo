@@ -23,7 +23,7 @@ export async function prepare() {
   };
 }
 export function draw(canvas, landmarks, video, t, signals, enabled) {
-  if (!canvas || !geometry) return;
+  if (!canvas || (!geometry && !video)) return;
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
     dpr = Math.min(devicePixelRatio || 1, 2);
@@ -37,10 +37,11 @@ export function draw(canvas, landmarks, video, t, signals, enabled) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  if (video && (!enabled || !landmarks)) return;
+  if (video && (!enabled || !video.videoWidth)) return;
   const scale = video
     ? Math.min(w / video.videoWidth, h / video.videoHeight)
     : Math.min(w / 19, h / 23);
+  if(video&&!landmarks)return;
   const turn = 0.28 * Math.sin(t * 0.6) - 0.16;
   const points = video
     ? landmarks.map((p) => [
@@ -65,15 +66,15 @@ export function draw(canvas, landmarks, video, t, signals, enabled) {
       });
   ctx.lineWidth = video ? 0.85 : 0.85;
   ctx.beginPath();
-  for (const [a, b] of geometry.edges) {
+  for (const [a, b] of geometry?.edges || []) {
     const p = points[a],
       q = points[b];
     ctx.moveTo(p[0], p[1]);
     ctx.lineTo(q[0], q[1]);
   }
-  ctx.strokeStyle = video ? "#bcff996e" : "#b7fc757d";
+  ctx.strokeStyle = video ? "#bcff994a" : "#b7fc757d";
   ctx.stroke();
-  ctx.fillStyle = video ? "#e2ffb7" : "#c3ff84";
+  ctx.fillStyle = video ? "#e2ffb7a0" : "#c3ff84";
   for (const [x, y, z] of points) {
     const r = video ? 1.05 : Math.max(0.7, 1 + z * 0.1);
     ctx.fillRect(x - r, y - r, r * 2, r * 2);

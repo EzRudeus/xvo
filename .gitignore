@@ -12,3 +12,7 @@ public/*.task
 *.pem
 *.key
 *.pfx
+
+public/ocr/
+
+.vercel

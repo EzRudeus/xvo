@@ -1,4 +1,9 @@
-import { Pair, Phone } from "./phone.jsx";
+import { trackRotation } from "./camera.js";
+import { observeStream } from "./performance.js";
+import { capture } from "./quality.js";
+import { RecordPanel, MapView, TextList } from "./Record.jsx";
+import { observe } from "./coverage.js";
+import { Pair, Phone, ReceivedPhoto } from "./phone.jsx";
 import { Smartphone } from "lucide-react";
 import { drawBody, lipShape, stableParts } from "./body.js";
 import React, { useEffect, useState, useRef } from "react";
@@ -199,8 +204,9 @@ function Method() {
         show estimated pose and amber lines show hands. Hold a fist, open palm,
         pointing finger, thumbs up or down, victory or I love you sign.
         Uncertain signs stay unclassified. Overlap is a screen-space estimate
-        and cannot confirm touch. Lip opening measures shape only. These live
-        indicators are excluded from facial history and CSV.
+        and cannot confirm touch. Lip opening measures shape only. Detected body
+        regions and gestures appear in saved summaries. CSV contains facial
+        signals only.
       </p>
       <h3>What the numbers mean</h3>
       <p>
@@ -223,9 +229,9 @@ function Method() {
       <p>
         All frames are processed in this browser. XVO never records or sends
         your camera feed, microphone audio or transcript. Saving keeps only a
-        summary, optional self-report and recent events on this browser. Clear
-        these on shared devices. CSV files contain timestamps and six scores.
-        Uploaded footage plays muted.
+        summary, body coverage, captured text, optional self-report and recent
+        events on this browser. Clear these on shared devices. CSV files contain
+        timestamps and six scores. Uploaded footage plays muted.
       </p>
       <h3>Limitations and sources</h3>
       <p>
@@ -282,6 +288,9 @@ function DesktopNotice({ mobile = false }) {
 
 const narrow = window.matchMedia("(max-width: 1023px)");
 function App() {
+  const [metrics, setMetrics] = useState("");
+  const [remote, setRemote] = useState("");
+  const [photo, setPhoto] = useState(null);
   const [pair, setPair] = useState(false),
     [missing, setMissing] = useState(false);
   useEffect(() => {
@@ -347,6 +356,12 @@ function App() {
     run.body = null;
     run.phone?.close();
     run.phone = null;
+    run.capture = null;
+    run.rotation = 0;
+    setRemote("");
+    setMetrics("");
+    run.rate = null;
+    run.deferBody = false;
     run.generation++;
     run.loading = false;
     run.stream?.getTracks().forEach((track) => track.stop());
@@ -432,6 +447,7 @@ function App() {
     if (narrow.matches || (!clip && kind === "Video")) return;
     release();
     clearData();
+    setPhoto(null);
     setError("");
     setPending("");
     setSource(kind);
@@ -445,6 +461,8 @@ function App() {
       const v = video.current;
       if (kind === "Phone") {
         run.phone = connection;
+        connection.session.rate = setRemote;
+        connection.session.photo = setPhoto;
         connection.lost = (msg) => {
           if (id === run.generation) {
             stop();
@@ -456,10 +474,7 @@ function App() {
       } else if (kind === "Camera") {
         if (!navigator.mediaDevices?.getUserMedia)
           throw Error("Camera requires HTTPS or localhost.");
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 960 }, facingMode: "user" },
-          audio: false,
-        });
+        const stream = await capture("user", 1920);
         if (id !== run.generation) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -526,18 +541,45 @@ function App() {
       last = 0,
       before = 0;
     const v = video.current;
+    const layout = () => {
+      const side = run.rotation === 90 || run.rotation === 270;
+      const { clientWidth: w, clientHeight: h } = v.parentElement;
+      Object.assign(v.style, {
+        width: (side ? h : w) + "px",
+        height: (side ? w : h) + "px",
+        left: "50%",
+        top: "50%",
+        transform:
+          "translate(-50%,-50%) rotate(" + (run.rotation || 0) + "deg)",
+      });
+    };
+    const unrotate =
+      source === "Phone" && run.phone
+        ? trackRotation(v, run.phone.session, (angle) => {
+            run.rotation = angle;
+            layout();
+          })
+        : null;
+    const unwatch =
+      source === "Phone" && !paused && run.phone
+        ? observeStream(v, run.phone, setMetrics)
+        : null;
     const paint = () => {
       draw(
         canvas.current,
         run.points,
-        synthetic ? null : v,
+        synthetic ? null : run.capture || v,
         run.t,
         demo(run.t),
         overlay,
       );
-      if (!synthetic && overlay) drawBody(canvas.current, v, run.body);
+      if (!synthetic && overlay && run.capture)
+        drawBody(canvas.current, run.capture, run.body);
     };
-    const resize = new ResizeObserver(paint);
+    const resize = new ResizeObserver(() => {
+      layout();
+      paint();
+    });
     resize.observe(canvas.current);
     prepare()
       .then(paint)
@@ -551,9 +593,10 @@ function App() {
       }
       if (!synthetic && (v.readyState < 2 || run.lastVideo === v.currentTime))
         return;
-      if (now - last < 1000 / 12) return;
+      const cadence = 1000 / (synthetic ? 12 : 24);
+      if (now - last < cadence) return;
       // Retain the fractional frame budget on 60, 90 and 120 Hz displays.
-      last = now - Math.min((now - last) % (1000 / 12), 40);
+      last = now - Math.min((now - last) % cadence, cadence / 2);
       run.t =
         source === "Video"
           ? v.currentTime
@@ -564,18 +607,67 @@ function App() {
         if (synthetic) values = demo(run.t);
         else {
           run.lastVideo = v.currentTime;
-          const result = run.detector.detectForVideo(v, now);
+          const frames = v.getVideoPlaybackQuality?.().totalVideoFrames;
+          if (!run.rate || now - run.rate.time >= 1000) {
+            const old = run.rate;
+            run.rate = {
+              frames,
+              time: now,
+              fps:
+                old && Number.isFinite(frames)
+                  ? Math.round(
+                      (1000 * (frames - old.frames)) / (now - old.time),
+                    )
+                  : null,
+            };
+          }
+
+          const img = (run.capture ??= document.createElement("canvas"));
+          const side = run.rotation === 90 || run.rotation === 270;
+          const scale = Math.min(
+            1,
+            960 / Math.max(v.videoWidth, v.videoHeight),
+          );
+          const width = Math.round(
+              (side ? v.videoHeight : v.videoWidth) * scale,
+            ),
+            height = Math.round((side ? v.videoWidth : v.videoHeight) * scale);
+          if (!width || !height) return;
+          if (img.width !== width || img.height !== height) {
+            img.width = width;
+            img.height = height;
+            run.body = null;
+          }
+          img.videoWidth = width;
+          img.videoHeight = height;
+          const ctx = img.getContext("2d", { alpha: false });
+          ctx.setTransform(1, 0, 0, 1, width / 2, height / 2);
+          ctx.rotate(((run.rotation || 0) * Math.PI) / 180);
+          const w = side ? height : width,
+            h = side ? width : height;
+          ctx.drawImage(v, -w / 2, -h / 2, w, h);
+          const input = img;
+          const result = run.detector.detectForVideo(input, now);
           const count = result.faceLandmarks.length;
           run.points = count === 1 ? result.faceLandmarks[0] : null;
           if (count > 1) run.body = null;
-          else if (!run.body || now - run.body.time >= 140) {
+          else if (
+            !run.body ||
+            (!run.deferBody && now - run.body.time >= 125)
+          ) {
             const prior = run.body;
-            run.body = { ...run.detector.scan(v, now, run.points), time: now };
+            run.body = {
+              ...run.detector.scan(input, now, run.points),
+              time: now,
+            };
             run.body.confirmed = stableParts(
               prior && now - prior.time < 600 ? prior.parts : [],
               run.body.parts,
             );
           }
+          run.deferBody = run.body?.time === now;
+          if (run.body?.time === now)
+            observe(session.current.map, run.body, !!run.points, run.t);
           run.rounded = result.faceBlendshapes[0]?.categories.some(
             (c) =>
               ["mouthPucker", "mouthFunnel"].includes(c.categoryName) &&
@@ -604,7 +696,7 @@ function App() {
           sample,
           body: run.body,
           lips: run.points
-            ? lipShape(run.points, v.videoWidth / v.videoHeight) +
+            ? lipShape(run.points, run.capture.width / run.capture.height) +
               (run.rounded ? " · Rounded" : "")
             : "Unavailable",
         });
@@ -617,6 +709,8 @@ function App() {
     }
     id = requestAnimationFrame(tick);
     return () => {
+      unrotate?.();
+      unwatch?.();
       resize.disconnect();
       cancelAnimationFrame(id);
     };
@@ -633,17 +727,21 @@ function App() {
   }
   function save() {
     const rows = current.rows;
-    if (!rows.length) return;
+    if (!rows.length && !current.map.frames && !current.map.texts.length)
+      return;
     const summary = {
       id: Date.now(),
       type: synthetic ? "Demo" : source === "Stopped" ? run.origin : source,
       time: frame.time,
       mood,
       count: rows.length,
+      map: structuredClone(current.map),
       events: current.events.slice(0, 10),
-      means: labels.map((_, i) =>
-        Math.round(rows.reduce((s, r) => s + r.values[i], 0) / rows.length),
-      ),
+      means: !rows.length
+        ? []
+        : labels.map((_, i) =>
+            Math.round(rows.reduce((s, r) => s + r.values[i], 0) / rows.length),
+          ),
     };
     if (storeHistory([summary, ...history]))
       notify("Summary saved on this device");
@@ -770,6 +868,7 @@ function App() {
               <div className="stage" ref={stage}>
                 <video
                   ref={video}
+
                   playsInline
                   muted
                   hidden={synthetic || stopped}
@@ -824,7 +923,19 @@ function App() {
                   <i />
                   {frozen ? "Paused" : status}
                 </div>
-                <span className="stamp">{clock(frame.time)}</span>
+                <span className="stamp">
+                  {!synthetic &&
+                    !stopped &&
+                    video.current?.videoWidth > 0 &&
+                    video.current.videoWidth +
+                      "×" +
+                      video.current.videoHeight +
+                      (run.rate?.fps != null && !paused
+                        ? " · " + run.rate.fps + " fps"
+                        : "") +
+                      " · "}
+                  {clock(frame.time)}
+                </span>
                 {synthetic && <span className="synthetic">SIMULATED DATA</span>}
                 {stopped && (
                   <div className="ended">
@@ -834,6 +945,11 @@ function App() {
                   </div>
                 )}
               </div>
+              {source === "Phone" && !paused && (
+                <small style={{ padding: "8px 14px" }}>
+                  {remote} {metrics}
+                </small>
+              )}
               <div className="controls">
                 <button
                   className="circle"
@@ -942,6 +1058,17 @@ function App() {
               </div>
             </section>
           </div>
+          {!synthetic && (
+            <RecordPanel
+              key={run.generation}
+              session={current}
+              run={run}
+              video={video}
+              paused={paused}
+              stopped={stopped}
+              refresh={() => setFrame((f) => ({ ...f }))}
+            />
+          )}
           <section className="panel notes">
             <h2>
               <FileText />
@@ -987,7 +1114,14 @@ function App() {
                 <Download />
                 Export CSV
               </button>
-              <button disabled={!current.rows.length} onClick={save}>
+              <button
+                disabled={
+                  !current.rows.length &&
+                  !current.map.frames &&
+                  !current.map.texts.length
+                }
+                onClick={save}
+              >
                 <Bookmark />
                 Save summary
               </button>
@@ -1022,11 +1156,15 @@ function App() {
                   </button>
                 </div>
                 <p>
-                  {new Date(item.id).toLocaleString()} · {item.count} samples
+                  {new Date(item.id).toLocaleString()} · {item.count} facial
+                  samples
                 </p>
+                <MapView map={item.map} />
+                <TextList map={item.map} />
                 {item.mood && <p>Self-report · {item.mood}</p>}
                 <details>
                   <summary>Average scores and events</summary>
+                  {!item.count && <p>No face samples in this session.</p>}
                   {item.means.map((n, i) => (
                     <p key={i}>
                       {labels[i]} · {n}
@@ -1041,6 +1179,9 @@ function App() {
               </section>
             ))}
           </div>
+        )}
+        {tab === "Studio" && (
+          <ReceivedPhoto blob={photo} clear={() => setPhoto(null)} />
         )}
         <footer>
           <span>XVO / MOVEMENT ANALYSIS</span>

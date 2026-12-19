@@ -1,0 +1,11 @@
+node_modules
+dist
+public/*.task
+public/ocr
+public/wasm
+public/mesh.obj
+*.csv
+*.pem
+*.key
+*.pfx
+.env*

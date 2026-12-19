@@ -17,10 +17,16 @@ The first build downloads the [MediaPipe Face Landmarker model](https://storage.
 
 ## Phone camera
 
-Run **npm run build** then **npm start** on the computer. The phone bridge needs the Node server. Static hosting and the Vite development server only support the regular desktop features.
+Open [XVO](https://xvo.vercel.app/) on a computer and choose **Phone camera**. Scan the code with a phone on the same Wi-Fi, compare the numbers and approve sharing on both devices. The hosted site uses PeerJS Cloud for discovery and Cloudflare STUN for network traversal. These services can see connection metadata. Video travels directly between devices. There is no TURN relay, so networks with client isolation or restrictive firewalls may block video.
+
+The QR secret stays in the URL fragment and is used for a two-way pairing check. Keep it private. HTTPS production deployments use the Vite build and the /phone rewrite in vercel.json.
+
+### Local Node server
+
+Run **npm run build** then **npm start** on the computer. This mode works without a public signaling service. Use the Node production server for local pairing.
 
 1. Connect both devices to the same private Wi-Fi. Open http://127.0.0.1:4180 on the computer and select **Phone camera**.
-2. Scan the QR code using the phone camera within two minutes. Keep the link private. The phone needs to trust the HTTPS certificate for the computer's LAN address.
+2. Scan the QR code using the phone camera within five minutes. Keep the link private. The phone needs to trust the HTTPS certificate for the computer's LAN address.
 3. Match the six digits on both screens and approve on the desktop. Choose front or rear on the phone, tap **Share camera** and grant camera permission.
 4. Keep both pages visible. Stop on either screen to disconnect. A new connection requires a fresh QR code.
 
@@ -34,13 +40,21 @@ By default XVO generates a temporary self-signed certificate. Some phones will r
 
 Do not disable browser certificate checks. If the address changes, update the certificate.
 
+### Android Chrome without a Wi-Fi certificate
+
+For a computer and phone you control, use [Chrome USB port forwarding](https://developer.chrome.com/docs/devtools/remote-debugging/local-server). Forward phone port 4443 to localhost:4443 on the computer. Select **Android USB** in the pairing dialog and scan the new localhost QR code with Chrome. Keep both devices on the same private Wi-Fi for direct WebRTC media. This mode binds the pairing page only to computer loopback. Remove forwarding and disconnect USB after the session.
+
+## Session map and document reader
+
+The map highlights regions detected at least once. Percentages count checks with a region visible, not time or accuracy. The most recent 60 detection starts are listed. Use **Read text** or enable **Auto-read** to scan printed English every three seconds while playing. English OCR runs locally via Tesseract.js. Results can contain mistakes. Remove unwanted readings before saving. Up to 30 distinct snippets of 600 characters can be saved per summary. Images are never stored. Facial CSV does not include text or coverage.
+
 ## Offline report
 
 With JDK 17 or newer installed, run `java Report.java session.csv` on a downloaded CSV. The report lists the mean, maximum and first peak timestamp per signal. Means weight each tracked sample equally. Missing frames are excluded. Java is optional for the browser interface.
 
 ## Data and limits
 
-Use footage with permission. The site requests video only and plays uploads muted. The Node server serves static files and accepts no uploads. Frames, landmarks and text stay in the browser. Leaving Studio stops a camera or video session. Saved summaries include the source type, timestamp, sample count, average scores, recent events and optional self-report. Anyone using the same browser profile can read them. CSV files are separate from saved summaries.
+Use footage with permission. The site requests video only and plays uploads muted. The Node server serves static files and accepts no uploads. Frames, landmarks and text stay in the browser. Leaving Studio stops a camera or video session. Saved summaries include the source type, timestamp, sample count, average scores, recent events, captured text, body coverage and optional self-report. Anyone using the same browser profile can read them. CSV files are separate from saved summaries.
 
 The demo starts with 20 seconds of synthetic data. Real sessions begin empty. [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) supplies movement coefficients. XVO combines paired signals, smooths them and adapts a session-only baseline. No identity matching or persistent training occurs. Five seconds of tracked movement initialize the baseline. Spikes above both 16 points and three moving absolute deviations trigger a log entry. The log groups repeated rises on the same channel within 800 ms. Missing frames and pause gaps break the plotted line. The total counts all logged events, with the most recent 12 shown. Up to 36,000 tracked samples are retained per session. The app samples during playback, so very brief movements may be missed. The transcript panel counts words in manually supplied text. Its simple tokenizer works best with space-separated words.
 
@@ -48,7 +62,7 @@ Scores measure estimated movement, not emotion, intent, honesty or clinical stat
 
 ## Live tracking
 
-Frame one person at a time. Move back for a full-body view or closer for lip detail. Blue lines mark estimated pose, amber lines mark hands. The app checks pose and up to two hands at most once every 140 ms. It hides uncertain or offscreen joints and requires two torso points plus a limb to show a pose. A cropped torso can disappear. Hand gestures below 0.65 stay unclassified. This threshold is not an accuracy estimate.
+Frame one person at a time. Move back for a full-body view or closer for lip detail. Blue lines mark estimated pose, amber lines mark hands. The app checks pose and up to two hands at most once every 125 ms, with a face-only frame between checks. It hides uncertain or offscreen joints and requires two torso points plus a limb to show a pose. A cropped torso can disappear. Hand gestures below 0.65 stay unclassified. This threshold is not an accuracy estimate.
 
 The lip label uses inner lip separation divided by mouth width, with cutoffs at 0.05 and 0.22. Pucker or funnel scores over 0.6 add a rounding indicator. A hand point inside the projected face ellipse flags possible overlap. Neither depth nor physical contact is measured. These live overlays do not transcribe speech, translate sign language or identify feelings. Session exports still cover facial signals only.
 
